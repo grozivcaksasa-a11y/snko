@@ -1,0 +1,56 @@
+name: Build ChestBot
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack zip
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Recurse -Filter "chestbot-servers*.zip" | Select-Object -First 1
+          if (-not $zip) { $zip = Get-ChildItem -Recurse -Filter "*.zip" | Select-Object -First 1 }
+          Expand-Archive $zip.FullName -DestinationPath src -Force
+          $root = Get-ChildItem src -Recurse -Directory -Filter mod | Select-Object -First 1
+          "ROOT=$($root.Parent.FullName)" >> $env:GITHUB_ENV
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+
+      - name: Build mod
+        working-directory: ${{ env.ROOT }}/mod
+        run: gradle build
+
+      - name: Copy jar
+        shell: pwsh
+        run: |
+          $jar = Get-ChildItem "$env:ROOT/mod/build/libs" -Filter *.jar | Where-Object { $_.Name -notmatch "sources" } | Select-Object -First 1
+          Copy-Item $jar.FullName "$env:ROOT/launcher/chestbot.jar"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build exe
+        working-directory: ${{ env.ROOT }}/launcher
+        run: |
+          pip install -r requirements.txt
+          pyinstaller --onefile --windowed --name ChestBotLauncher --add-data "chestbot.jar;." launcher.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChestBotLauncher
+          path: |
+            ${{ env.ROOT }}/launcher/dist/ChestBotLauncher.exe
+            ${{ env.ROOT }}/launcher/chestbot.jar
